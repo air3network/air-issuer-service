@@ -5,6 +5,7 @@ import { ApiKeyGuard } from './common/guards/api-key.guard';
 import { IssuerService } from './issuer/issuer.service';
 import { TokenStatusListService } from './sd-jwt/services/token-status-list.service';
 
+import { AdminIssueVcRequestBodyDto } from './issuer/dtos/admin-issue-vc-request-body.dto';
 import { AvailableVcRequestBodyDto } from './issuer/dtos/available-vc-request-body.dto';
 import { IssuanceHistoryRequestQueryDto } from './issuer/dtos/issuance-history-request-query.dto';
 import { IssueVcRequestBodyDto } from './issuer/dtos/issue-vc-request-body.dto';
@@ -57,14 +58,9 @@ export class AppController {
     return this.tokenStatusListService.fetchTSLPartition(partition);
   }
 
-  @Get('credential-status/:nonce')
-  async credentialStatus(@Param() { nonce }: NonceParamDto) {
-    return await this.issuerService.credentialStatus(nonce);
-  }
-
   @Get('revocation-status/:nonce')
-  async revocationStatus(@Param() { nonce }: NonceParamDto, @Query() query: RevocationStatusRequestQueryDto) {
-    return await this.issuerService.revocationStatus(nonce, query.proofType);
+  async revocationStatus(@Param() { nonce }: NonceParamDto) {
+    return await this.issuerService.revocationStatus(nonce);
   }
 
   @UseGuards(AdminApiKeyGuard)
@@ -74,9 +70,22 @@ export class AppController {
   }
 
   @UseGuards(AdminApiKeyGuard)
+  @Post('admin/issue-vc')
+  async adminIssueVc(@Body() body: AdminIssueVcRequestBodyDto) {
+    await this.issuerService.adminIssueVc({
+      userId: body.userId,
+      schemaId: body.schemaId,
+      expiration: body.expiration,
+      vct: body.vct,
+      credentialSubject: body.credentialSubject,
+      disclosureFrame: body.disclosureFrame,
+    });
+  }
+
+  @UseGuards(AdminApiKeyGuard)
   @Post('admin/revoke')
   async adminRevoke(@Body() body: NonceRequestBodyDto) {
-    await this.issuerService.revoke(body.nonce, body.proofType);
+    await this.issuerService.revoke(body.nonce);
   }
 
   @UseGuards(AdminApiKeyGuard)
