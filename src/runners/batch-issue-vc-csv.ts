@@ -13,7 +13,7 @@ import { CredentialIssuingService } from '../iden3/services/credential-issuing.s
 import { PartnerJwtService } from '../services/partner-jwt.service';
 
 import { AIR_API } from '../common/api-origin-dictionary';
-import { encryptText } from '../common/utils/encryption';
+import { encryptText, isHybridEnvelopeEnabled, resolveKemPublicKey } from '../common/utils/encryption';
 import { hexStrToBuffer } from '../common/utils/string';
 import { ProofType } from '../issuer/enums/proof-type.enum';
 
@@ -27,6 +27,8 @@ type InitializeUserResponse = {
   userId: string | null;
   did: string | null;
   publicKey: string | null;
+  /** Not returned by initialize-user today; used for hybrid v2 envelopes if it ever is. */
+  kemEncryptionKey?: string | null;
   status: string | null;
 };
 
@@ -84,7 +86,13 @@ async function batchIssueVcCsv({ id, url, type }: CredentialType, items: BatchIs
         type,
       });
       const data = JSON.stringify(credential);
-      const encryptedData = await encryptText(data, hexStrToBuffer(publicKey), { encoding: 'base64' });
+      const encryptedData = await encryptText(data, hexStrToBuffer(publicKey), {
+        encoding: 'base64',
+        kemPublicKey: resolveKemPublicKey(
+          isHybridEnvelopeEnabled(configService.get<string>('HYBRID_ENVELOPE_V2_ENABLED')),
+          identity.kemEncryptionKey,
+        ),
+      });
       const dstorageResponse = await dStorageApiService.createObject(
         {
           holderDid: identity.did,
@@ -95,6 +103,7 @@ async function batchIssueVcCsv({ id, url, type }: CredentialType, items: BatchIs
           iv: encryptedData.iv,
           authTag: encryptedData.authTag,
           encryptedKey: encryptedData.dataEncPublicKey,
+          ...(encryptedData.kemCiphertext ? { kemCiphertext: encryptedData.kemCiphertext } : {}),
           externalId: credential.id,
         },
         { 'x-partner-auth': partnerJwt },

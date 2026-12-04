@@ -39,6 +39,15 @@ export class IssueVcRequestBodyDto {
   @ValidateIf((o) => o.pubKey === undefined)
   encryptionKey?: string;
 
+  /**
+   * Holder's raw ML-KEM-768 public key (1184 bytes) as hex (0x prefix optional). When present (and
+   * HYBRID_ENVELOPE_V2_ENABLED=true) the credential is encrypted with the hybrid v2 envelope.
+   */
+  @IsOptional()
+  @IsString()
+  @Matches(/^(0x)?[0-9a-fA-F]{2368}$/, { message: 'kemEncryptionKey must be hex of exactly 1184 bytes' })
+  kemEncryptionKey?: string | null;
+
   @ValidateNested()
   @IsDefined()
   @IsObject()

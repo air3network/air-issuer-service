@@ -34,6 +34,11 @@ export interface CreateObjectRequestBody {
    */
   encryptedKey: string;
 
+  /**
+   * Base64 Encoded ML-KEM-768 ciphertext (1088 bytes). Present only for hybrid (v2) envelopes.
+   */
+  kemCiphertext?: string;
+
   externalId: string;
 }
 

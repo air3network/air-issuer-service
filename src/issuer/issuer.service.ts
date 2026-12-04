@@ -1,10 +1,11 @@
 import { EntityManager, FilterQuery, FindOptions, raw } from '@mikro-orm/postgresql';
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { CredentialIssuingService } from '../iden3/services/credential-issuing.service';
 import { CredentialIssuance } from './entities/credential-issuance.entity';
 
-import { encryptText } from '../common/utils/encryption';
+import { encryptText, isHybridEnvelopeEnabled, resolveKemPublicKey } from '../common/utils/encryption';
 import { hexStrToBuffer } from '../common/utils/string';
 import { DStorageAPIService } from '../dstorage/services/dstorage-api.service';
 import { SdJwtVcService } from '../sd-jwt/services/sd-jwt-vc.service';
@@ -39,6 +40,7 @@ export class IssuerService {
     // temporarily exposed the underlying service.
     private readonly credentialIssuingService: CredentialIssuingService,
     private readonly sdJwtVcService: SdJwtVcService,
+    private readonly configService: ConfigService,
   ) {
     this.schemas = {
       [ProofType.BJJ_SIG_2021]: Iden3Schemas,
@@ -98,6 +100,8 @@ export class IssuerService {
       userId: string;
       holderDID: string;
       encryptionKey: string;
+      /** Holder's raw ML-KEM-768 public key (hex). Hybrid v2 envelope is used only when present and the switch is on. */
+      kemEncryptionKey?: string;
       signingKey?: { jwk: JsonWebKey };
     },
     proofType?: ProofType,
@@ -112,7 +116,13 @@ export class IssuerService {
       const { credential, credentialIssuance, id: credentialId } = issued;
 
       const payload = JSON.stringify(credential);
-      const encryptedData = await encryptText(payload, hexStrToBuffer(holder.encryptionKey), { encoding: 'base64' });
+      const encryptedData = await encryptText(payload, hexStrToBuffer(holder.encryptionKey), {
+        encoding: 'base64',
+        kemPublicKey: resolveKemPublicKey(
+          isHybridEnvelopeEnabled(this.configService.get<string>('HYBRID_ENVELOPE_V2_ENABLED')),
+          holder.kemEncryptionKey,
+        ),
+      });
 
       await em.persist(credentialIssuance).flush();
 
@@ -127,6 +137,7 @@ export class IssuerService {
           iv: encryptedData.iv,
           authTag: encryptedData.authTag,
           encryptedKey: encryptedData.dataEncPublicKey,
+          ...(encryptedData.kemCiphertext ? { kemCiphertext: encryptedData.kemCiphertext } : {}),
           externalId: credentialId,
         },
         { 'x-partner-auth': partnerJwt },

@@ -36,6 +36,8 @@
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
+    "@noble/curves": "1.9.7",
+    "@noble/post-quantum": "0.5.2",
     "@owf/crypto": "^0.3.1",
     "@owf/token-status-list": "^0.3.2",
     "@sd-jwt/core": "^0.20.0",
@@ -95,8 +97,22 @@
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.ts$": "ts-jest",
+      "^.+\\.js$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "allowJs": true,
+            "module": "commonjs",
+            "target": "ES2021",
+            "esModuleInterop": true
+          }
+        }
+      ]
     },
+    "transformIgnorePatterns": [
+      "/node_modules/(?!\\.pnpm/@noble|@noble)"
+    ],
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],
