@@ -20,6 +20,9 @@ export class SdJwtVcService implements OnModuleInit {
   private readonly partnerPrivateKeyKid = this.configService.getOrThrow<string>('PARTNER_PRIVATE_KEY_KID');
   private readonly sdJwtHashAlg = this.configService.get<HashAlgorithm>('SD_JWT_HASH_ALG') ?? 'sha-256';
 
+  private readonly iss: string;
+  private readonly header: { kid: string };
+
   private sdJwtVcInstance!: SDJwtVcInstance;
 
   constructor(
@@ -27,7 +30,17 @@ export class SdJwtVcService implements OnModuleInit {
     private readonly entityManager: EntityManager,
     private readonly didService: DidService,
     private readonly tokenStatusListService: TokenStatusListService,
-  ) {}
+  ) {
+    const scheme = this.configService.get<string>('SD_JWT_ISS_SCHEME')?.toLowerCase() || 'https';
+
+    if (scheme === 'did:web') {
+      this.iss = this.didService.getIssuerDid();
+      this.header = { kid: `${this.iss}#${this.partnerPrivateKeyKid}` };
+    } else {
+      this.iss = this.issuerOrigin;
+      this.header = { kid: this.partnerPrivateKeyKid };
+    }
+  }
 
   async onModuleInit() {
     let pkcs8 = '-----BEGIN PRIVATE KEY-----\n';
@@ -51,8 +64,6 @@ export class SdJwtVcService implements OnModuleInit {
   ) {
     const em = opts?.em ?? this.entityManager;
 
-    const issuerDid = this.didService.getIssuerDid();
-    const header: object = { kid: `${issuerDid}#${this.partnerPrivateKeyKid}` };
     const id = `urn:${randomUUID()}`;
     const nonce = BigInt(`0x${randomBytes(8).toString('hex')}`).toString();
     const iat = Math.floor(Date.now() / 1000);
@@ -63,9 +74,8 @@ export class SdJwtVcService implements OnModuleInit {
       nonce: basePayload.nonce ?? nonce,
       iat: basePayload.iat ?? iat,
 
-      iss: issuerDid,
+      iss: this.iss,
       // cnf: // Must be passed by the caller
-      // status: // TODO: draft-ietf-oauth-status-list-21
     };
 
     const sdJwtVc = new SdJwtVc();
@@ -88,7 +98,7 @@ export class SdJwtVcService implements OnModuleInit {
         },
       };
     }
-    sdJwtVc.jwt = await this.sdJwtVcInstance.issue(payload, disclosureFrame, { header });
+    sdJwtVc.jwt = await this.sdJwtVcInstance.issue(payload, disclosureFrame, { header: this.header });
 
     await em.persist(sdJwtVc).flush();
 
