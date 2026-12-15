@@ -25,7 +25,7 @@ Optional features, both off by default and safe to skip:
 | `POST /available-vc` / `POST /issue-vc` request/response shapes           | Called by AIR API; breaking them breaks the holder claim flow |
 | Encryption of `credentialSubject` / issued VCs with the holder's `pubKey` | Only the holder's client can decrypt                                 |
 | `GET /revocation-status/:nonce` URL under `ISSUER_ORIGIN`                 | Used by verifiers for revocation checks                              |
-| `GET /.well-known/did.json` and `/.well-known/jwt-vc-issuer`              | Publish the issuer `did:web` and the keys that verify issued credentials |
+| `GET /.well-known/did.json` and `/.well-known/jwt-vc-issuer`              | Publish the issuer `did:web` document and the JWKS that verify issued credentials |
 | Partner JWT signing (`PARTNER_PRIVATE_KEY_`*)                             | Used for dstorage and AIR auth                                       |
 
 
@@ -55,7 +55,8 @@ See `.env.example` for sample values.
 | Variable                  | Purpose                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`            | Postgres connection URL                                                                                 |
-| `ISSUER_ORIGIN`           | Public origin of **this** service (no trailing slash). Used for the issuer `did:web` and status URLs    |
+| `ISSUER_ORIGIN`           | Public origin of **this** service. Must be a valid URL with no trailing slash (validated at startup). Used as the credential `iss` (default), the `did:web` DID, and status list URLs |
+| `SD_JWT_ISS_TYPE`         | Optional. The `iss` claim of issued SD-JWT VCs: `https` (default) uses `ISSUER_ORIGIN`; `did:web` uses the `did:web:<host>` DID derived from `ISSUER_ORIGIN` |
 | `AIR_API_ORIGIN`          | Optional. AIR API origin used to resolve holders (`initialize-user`); defaults per `NODE_ENV`            |
 | `MOCA_CHAIN_API_ORIGIN`   | Optional. Moca chain API origin used for dstorage; defaults per `NODE_ENV`                              |
 | `PARTNER_ID`              | AIR partner UUID                                                                                        |
@@ -213,7 +214,7 @@ No API key (URLs are embedded in credentials or resolved by verifiers).
 | `GET`  | `/.well-known/air-partner-info` | `{ "partnerId": "<PARTNER_ID>" }`, referenced from the DID document |
 
 
-`ISSUER_ORIGIN` must be the publicly reachable origin that serves these routes. The issuer DID is derived from it as `did:web:<host>`.
+`ISSUER_ORIGIN` must be the publicly reachable origin that serves these routes. The issuer `did:web` DID is derived from it as `did:web:<host>`. The `iss` claim of issued credentials is `ISSUER_ORIGIN` itself by default (`SD_JWT_ISS_TYPE=https`), or that DID when `SD_JWT_ISS_TYPE=did:web`.
 
 ### Admin
 
@@ -237,7 +238,7 @@ After deploy:
   - `availableVcApiUrl` — full URL to `POST /available-vc` (e.g. `https://issuer.example.com/available-vc`)
   - `issueVcApiUrl` — full URL to `POST /issue-vc`
   - `issuerBackendApiKey` — same value as `API_KEY` (optional but recommended)
-3. Register issuer DID + schemas in Credential Dashboard / AIR partner setup (`PARTNER_ID`, JWKS / `PARTNER_PRIVATE_KEY_*`). The DID is `did:web:<host of ISSUER_ORIGIN>`; changing `ISSUER_ORIGIN` changes the issuer identity.
+3. Register the issuer + schemas in Credential Dashboard / AIR partner setup (`PARTNER_ID`, JWKS / `PARTNER_PRIVATE_KEY_*`). The issuer identity is `ISSUER_ORIGIN` by default (`SD_JWT_ISS_TYPE=https`), or the DID `did:web:<host of ISSUER_ORIGIN>` when `SD_JWT_ISS_TYPE=did:web`; changing `ISSUER_ORIGIN` changes the issuer identity.
 
 AIR API resolves the holder, then POSTs to your URLs. Misconfigured or unreachable URLs surface as issuer-backend unavailable to the holder.
 
