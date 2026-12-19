@@ -60,6 +60,13 @@ describe('key-wrap', () => {
   });
 
   describe('sealWithShares', () => {
+    it('refuses the same key for both shares (it could open the record alone)', async () => {
+      const holder = generateKeyPairSync('x25519');
+      await expect(sealWithShares(Buffer.from('x'), [holder.publicKey, holder.publicKey], 'row-1')).rejects.toThrow(
+        'must have different keys',
+      );
+    });
+
     const holderA = x25519();
     const holderB = p256();
     const subject = x25519();

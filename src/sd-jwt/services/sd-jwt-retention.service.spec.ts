@@ -36,6 +36,10 @@ describe('SdJwtRetentionService', () => {
     );
   });
 
+  it('refuses to start when both retention keys are the same key', () => {
+    expect(() => build({ ...keep, ISSUER_RETENTION_PUBLIC_KEY: der(air.publicKey) })).toThrow('must be different keys');
+  });
+
   it('by default keeps only the hash', async () => {
     const row = newRow();
     await build({}).apply(row, SD_JWT);

@@ -43,6 +43,9 @@ export class SdJwtRetentionService {
         parseRecipientKey(Buffer.from(issuerKey, 'base64'), 'ISSUER_RETENTION_PUBLIC_KEY'),
         parseRecipientKey(Buffer.from(airKey, 'base64'), 'AIR_RETENTION_PUBLIC_KEY'),
       ];
+      if (this.recipients[0].equals(this.recipients[1])) {
+        throw new Error('ISSUER_RETENTION_PUBLIC_KEY and AIR_RETENTION_PUBLIC_KEY must be different keys');
+      }
     }
   }
 

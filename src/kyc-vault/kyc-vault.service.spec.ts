@@ -107,6 +107,7 @@ describe('KycVaultService', () => {
   it.each([
     ['a holder key that is not a key', { holderEncryptionKey: 'abcd' }],
     ['a holder ML-KEM key of the wrong size', { holderKemEncryptionKey: '0xabcd' }],
+    ["AIR's audit key as the merchant key", { merchantAuditPublicKey: der(air.publicKey).toString('base64') }],
     [
       'a merchant key on another curve',
       { merchantAuditPublicKey: der(generateKeyPairSync('ec', { namedCurve: 'P-384' }).publicKey).toString('base64') },

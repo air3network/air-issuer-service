@@ -60,6 +60,8 @@ export class KycVaultService {
       () => parseRecipientKey(Buffer.from(dto.merchantAuditPublicKey, 'base64'), 'merchantAuditPublicKey'),
       'merchantAuditPublicKey',
     );
+    if (merchant.equals(this.airKey))
+      throw new BadRequestException("merchantAuditPublicKey must not be AIR's audit key");
 
     const row = new KycRecord();
     row.id = randomUUID();

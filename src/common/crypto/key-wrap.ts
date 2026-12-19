@@ -218,6 +218,8 @@ export async function sealWithShares(
   wholeKeyHolder?: KeyObject,
   wholeKeyHolderKem?: Uint8Array,
 ): Promise<SplitSealed> {
+  // One key holding both shares could open the record alone.
+  if (shareHolders[0].equals(shareHolders[1])) throw new Error('The two share holders must have different keys');
   const dek = randomBytes(32);
   const [a, b] = splitKey(dek);
   try {
