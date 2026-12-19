@@ -8,10 +8,10 @@ import { ApiKeyGuard } from './common/guards/api-key.guard';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
-  // KYC records carry document images (base64); every other route keeps the 100kb default.
-  // The API key is checked first, so an unauthenticated client can't make us parse 15mb.
   // First, so the CORS middleware answers browser preflights (which carry no API key).
   app.enableCors();
+  // KYC records carry document images (base64); every other route keeps the 100kb default.
+  // The API key is checked first, so an unauthenticated client can't make us parse 15mb.
   const apiKey = new ApiKeyGuard(app.get(ConfigService));
   app.use(
     '/kyc-records',
