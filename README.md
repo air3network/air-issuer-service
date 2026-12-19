@@ -66,6 +66,7 @@ See `.env.example` for sample values.
 | `SD_JWT_JWKS`             | Optional. Fallback JWKS used when `PARTNER_JWKS` is unset                                               |
 | `API_KEY`                 | Value expected in `x-api-key` for holder-facing routes                                                  |
 | `ADMIN_API_KEY`           | Value expected in `x-admin-api-key` for admin routes                                                    |
+| `HYBRID_ENVELOPE_V2_ENABLED` | Optional, default off. Set `true` to encrypt with the hybrid X25519 + ML-KEM-768 envelope when the caller sends `kemEncryptionKey`. Enable only once holders can decrypt v2. |
 | `SD_JWT_TSL_PARTITION_SIZE` | Optional. Credentials per status list partition. Setting it enables the [token status list](#optional-sd-jwt-vc-token-status-list); leave unset to disable |
 
 ## Credential schemas

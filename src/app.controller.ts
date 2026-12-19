@@ -45,6 +45,7 @@ export class AppController {
       {
         holderDID: body.holderDID,
         encryptionKey: body.encryptionKey ?? body.pubKey,
+        kemEncryptionKey: body.kemEncryptionKey ?? undefined,
         userId: body.userId,
         signingKey: body.signingKey ?? undefined,
       },
