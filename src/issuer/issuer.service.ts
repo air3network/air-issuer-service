@@ -89,7 +89,7 @@ export class IssuerService {
     proofType ??= ProofType.SD_JWT_VC;
 
     await this.entityManager.transactional(async (em) => {
-      const issued = await this.issueSdJwtVc(schemaId, holder);
+      const issued = await this.issueSdJwtVc(schemaId, holder, em);
 
       await this.storeCredential(em, issued, {
         holderDID: holder.holderDID,
@@ -178,6 +178,7 @@ export class IssuerService {
   private async issueSdJwtVc(
     schemaId: string,
     holder: { userId: string; holderDID: string; signingKey?: { jwk: JsonWebKey } },
+    em: EntityManager,
   ) {
     const schema = this.schemaIdMap[ProofType.SD_JWT_VC][schemaId];
     if (schema === undefined) throw new NotFoundException(`Invalid Schema: ${schemaId}`);
@@ -186,6 +187,7 @@ export class IssuerService {
       holderDID: holder.holderDID,
       issuingService: this.sdJwtVcService,
       cnf: holder.signingKey,
+      em,
     });
   }
 
