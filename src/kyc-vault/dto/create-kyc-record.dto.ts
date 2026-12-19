@@ -13,7 +13,7 @@ export class CreateKycRecordDto {
   holderEncryptionKey!: string;
 
   /**
-   * Holder's ML-KEM-768 public key, as realm publishes it (`kemEncryptionKey`: hex of the raw
+   * Holder's ML-KEM-768 public key, as realm publishes it (`kemPublicKey`: hex of the raw
    * 1184 bytes, 0x optional). With it, the holder's wrap is hybrid post-quantum.
    */
   @IsOptional()
