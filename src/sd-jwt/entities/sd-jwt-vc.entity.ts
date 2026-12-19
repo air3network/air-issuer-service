@@ -5,7 +5,10 @@ export const SdJwtVcSchema = defineEntity({
   properties: {
     id: p.bigint().primary(),
     holder: p.text().index(),
-    jwt: p.text(),
+    /** Plaintext SD-JWT; null unless SD_JWT_DISCARD_ISSUED_COPY=false */
+    jwt: p.text().nullable(),
+    /** sha-256 (hex) of the issuer-signed JWT, without disclosures */
+    jwtHash: p.text().nullable(),
     nonce: p.bigint<'string'>().unique(),
     revoked: p.boolean().default(false),
     createdAt: p.datetime().defaultRaw('NOW()'),
