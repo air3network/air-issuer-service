@@ -91,7 +91,7 @@ export class SdJwtVcService implements OnModuleInit {
       };
     }
     const jwt = await this.sdJwtVcInstance.issue(payload, disclosureFrame, { header });
-    this.retentionService.apply(sdJwtVc, jwt);
+    await this.retentionService.apply(sdJwtVc, jwt);
 
     await em.persist(sdJwtVc).flush();
 
