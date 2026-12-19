@@ -67,7 +67,8 @@ See `.env.example` for sample values.
 | `API_KEY`                 | Value expected in `x-api-key` for holder-facing routes                                                  |
 | `ADMIN_API_KEY`           | Value expected in `x-admin-api-key` for admin routes                                                    |
 | `SD_JWT_TSL_PARTITION_SIZE` | Optional. Credentials per status list partition. Setting it enables the [token status list](#optional-sd-jwt-vc-token-status-list); leave unset to disable |
-| `SD_JWT_DISCARD_ISSUED_COPY` | Optional, `true` (default) or `false`. `true` keeps only a hash of each issued SD-JWT; `false` keeps a plaintext copy, as before. Rows stored before are left as they are |
+| `SD_JWT_DISCARD_ISSUED_COPY` | Optional, `true` (default) or `false`. `true` keeps only a hash of each issued SD-JWT. `false` keeps a copy: sealed to `ISSUER_RETENTION_PUBLIC_KEY` + `AIR_RETENTION_PUBLIC_KEY` together when both are set, otherwise plaintext. Rows stored before are left as they are |
+| `ISSUER_RETENTION_PUBLIC_KEY` / `AIR_RETENTION_PUBLIC_KEY` | Optional. X25519 or P-256 public keys (SPKI DER, base64) for the sealed copy above. Set both or neither |
 
 ## Credential schemas
 

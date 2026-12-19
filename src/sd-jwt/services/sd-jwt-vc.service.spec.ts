@@ -26,14 +26,14 @@ function setup(opts: { env?: Record<string, string | undefined>; partitionSize?:
   } as unknown as ConfigService;
 
   const persisted: SdJwtVc[] = [];
-  const snapshots: Array<Pick<SdJwtVc, 'jwt' | 'jwtHash'>> = [];
+  const snapshots: Array<Pick<SdJwtVc, 'jwt' | 'jwtHash' | 'jwtEnvelope'>> = [];
   let nextId = 41n;
   const em = {
     persist: (row: SdJwtVc) => ({
       flush: () => {
         if (row.id === undefined) row.id = String(++nextId) as unknown as SdJwtVc['id'];
         if (!persisted.includes(row)) persisted.push(row);
-        snapshots.push({ jwt: row.jwt, jwtHash: row.jwtHash });
+        snapshots.push({ jwt: row.jwt, jwtHash: row.jwtHash, jwtEnvelope: row.jwtEnvelope });
         return Promise.resolve();
       },
     }),
@@ -64,6 +64,7 @@ describe('SdJwtVcService.issue', () => {
     expect(persisted).toHaveLength(1);
     const row = persisted[0];
     expect(row.jwt).toBeNull();
+    expect(row.jwtEnvelope).toBeNull();
     expect(row.jwtHash).toBe(issuerJwtHash(sdJwt));
     expect(row.holder).toBe('did:key:holder');
     // The final write carries no plaintext; only the 'pending' placeholder was ever stored.

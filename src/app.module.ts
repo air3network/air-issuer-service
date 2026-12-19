@@ -13,6 +13,7 @@ import { AppController } from './app.controller';
 import { WellKnownController } from './well-known.controller';
 
 import { DidService } from './services/did.service';
+import { KycVaultModule } from './kyc-vault/kyc-vault.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { DidService } from './services/did.service';
     HttpModule,
     IssuerModule,
     SdJwtModule,
+    KycVaultModule,
   ],
   controllers: [AppController, WellKnownController],
   providers: [DidService],
