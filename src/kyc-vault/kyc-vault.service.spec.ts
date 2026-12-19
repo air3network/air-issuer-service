@@ -1,6 +1,7 @@
 import { EntityManager } from '@mikro-orm/postgresql';
 import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { generateKeyPairSync, KeyObject } from 'node:crypto';
 
 import { joinKey, open, unwrapKey } from '../common/crypto/key-wrap';
@@ -71,6 +72,24 @@ describe('KycVaultService', () => {
     expect(JSON.parse(open(row.record, dek, kycRecordContext(row)).toString())).toEqual(record);
   });
 
+  it('wraps the whole key hybrid post-quantum when the holder has an ML-KEM key', async () => {
+    const kem = ml_kem768.keygen();
+    const { service } = build();
+    const { id } = await service.create({
+      merchantId: 'merchant-1',
+      holderEncryptionKey: der(holder.publicKey).toString('hex'),
+      holderKemEncryptionKey: `0x${Buffer.from(kem.publicKey).toString('hex')}`,
+      merchantAuditPublicKey: der(merchant.publicKey).toString('base64'),
+      record,
+    });
+    const row = await service.get(id);
+
+    expect(row.holderWrap.kem).toBeDefined();
+    await expect(unwrapKey(row.holderWrap, holder.privateKey, kycRecordContext(row))).rejects.toThrow();
+    const dek = await unwrapKey(row.holderWrap, holder.privateKey, kycRecordContext(row), kem.secretKey);
+    expect(JSON.parse(open(row.record, dek, kycRecordContext(row)).toString())).toEqual(record);
+  });
+
   it('lets AIR and the merchant open it only together', async () => {
     const { service } = build();
     const row = await service.get((await create(service)).id);
@@ -87,6 +106,7 @@ describe('KycVaultService', () => {
 
   it.each([
     ['a holder key that is not a key', { holderEncryptionKey: 'abcd' }],
+    ['a holder ML-KEM key of the wrong size', { holderKemEncryptionKey: '0xabcd' }],
     [
       'a merchant key on another curve',
       { merchantAuditPublicKey: der(generateKeyPairSync('ec', { namedCurve: 'P-384' }).publicKey).toString('base64') },

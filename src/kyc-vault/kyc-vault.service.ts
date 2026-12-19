@@ -9,7 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { KeyObject, randomUUID } from 'node:crypto';
 
-import { parseRecipientKey, sealWithShares } from '../common/crypto/key-wrap';
+import { parseKemPublicKey, parseRecipientKey, sealWithShares } from '../common/crypto/key-wrap';
 import { hexStrToBuffer } from '../common/utils/string';
 import { CreateKycRecordDto } from './dto/create-kyc-record.dto';
 import { KycRecord } from './kyc-record.entity';
@@ -18,9 +18,9 @@ import { KycRecord } from './kyc-record.entity';
 export const kycRecordContext = (row: { id: string; merchantId: string }) => `kyc_record.${row.id}.${row.merchantId}`;
 
 /** A key the caller sent: a bad one is the caller's error (400), not ours. */
-function clientKey(spkiDer: Buffer, name: string): KeyObject {
+function clientKey<T>(parse: () => T, name: string): T {
   try {
-    return parseRecipientKey(spkiDer, name);
+    return parse();
   } catch (err) {
     throw new BadRequestException(err instanceof Error ? err.message : `${name} is invalid`);
   }
@@ -45,15 +45,28 @@ export class KycVaultService {
   /** Encrypts the record in memory and stores only ciphertext and wrapped keys. */
   async create(dto: CreateKycRecordDto): Promise<{ id: string }> {
     if (!this.airKey) throw new ServiceUnavailableException('AIR_AUDIT_PUBLIC_KEY is not configured');
-    const holder = clientKey(hexStrToBuffer(dto.holderEncryptionKey), 'holderEncryptionKey');
-    const merchant = clientKey(Buffer.from(dto.merchantAuditPublicKey, 'base64'), 'merchantAuditPublicKey');
+    const holder = clientKey(
+      () => parseRecipientKey(hexStrToBuffer(dto.holderEncryptionKey), 'holderEncryptionKey'),
+      'holderEncryptionKey',
+    );
+    const holderKem =
+      dto.holderKemEncryptionKey === undefined
+        ? undefined
+        : clientKey(
+            () => parseKemPublicKey(dto.holderKemEncryptionKey!, 'holderKemEncryptionKey'),
+            'holderKemEncryptionKey',
+          );
+    const merchant = clientKey(
+      () => parseRecipientKey(Buffer.from(dto.merchantAuditPublicKey, 'base64'), 'merchantAuditPublicKey'),
+      'merchantAuditPublicKey',
+    );
 
     const row = new KycRecord();
     row.id = randomUUID();
     row.merchantId = dto.merchantId;
     const plaintext = Buffer.from(JSON.stringify(dto.record), 'utf-8');
     try {
-      const sealed = await sealWithShares(plaintext, [this.airKey, merchant], kycRecordContext(row), holder);
+      const sealed = await sealWithShares(plaintext, [this.airKey, merchant], kycRecordContext(row), holder, holderKem);
       row.record = sealed.record;
       [row.airShareWrap, row.merchantShareWrap] = sealed.shares;
       row.holderWrap = sealed.wholeKey!;

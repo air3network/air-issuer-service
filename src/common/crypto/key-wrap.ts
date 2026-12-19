@@ -8,6 +8,8 @@ import {
   randomBytes,
 } from 'node:crypto';
 
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+
 import { hkdf } from '../utils/hkdf';
 
 /**
@@ -20,15 +22,23 @@ import { hkdf } from '../utils/hkdf';
  * in an HSM or cloud KMS, which typically support P-256 key agreement but
  * not X25519.
  *
+ * A wrap can also be hybrid post-quantum: given the recipient's ML-KEM-768
+ * public key, the key-encryption key is HKDF over the ML-KEM and ECDH shared
+ * secrets and both public keys, like the credential envelope v2
+ * (docs/credential-envelope-v2.md), so it stays closed while either holds.
+ *
  * Every seal and wrap takes a `context` naming the row it belongs to. It is
  * bound as AAD, so ciphertexts and wraps can't be moved between rows.
  */
 export const KEY_WRAP_VERSION = 'air-key-wrap-v1';
+const HYBRID_INFO = 'air-key-wrap-mlkem768-v1';
+export const MLKEM768_PUBLIC_KEY_BYTES = 1184;
 
 const CIPHER = 'aes-256-gcm';
 
 export type Sealed = { iv: string; tag: string; ct: string };
-export type KeyWrap = Sealed & { v: typeof KEY_WRAP_VERSION; epk: string };
+/** `kem`: ML-KEM-768 ciphertext, present when the wrap is hybrid post-quantum. */
+export type KeyWrap = Sealed & { v: typeof KEY_WRAP_VERSION; epk: string; kem?: string };
 
 /** Accepts an X25519 or P-256 public key (SPKI DER). */
 export function parseRecipientKey(spkiDer: Buffer, name: string): KeyObject {
@@ -60,16 +70,46 @@ export function open(sealed: Sealed, key: Buffer, context: string, epk = ''): Bu
   return Buffer.concat([decipher.update(Buffer.from(sealed.ct, 'base64url')), decipher.final()]);
 }
 
-const kekFrom = async (sharedSecret: Buffer) =>
-  Buffer.from(await hkdf({ seed: sharedSecret, info: KEY_WRAP_VERSION, length: 32 }));
+/** A holder's ML-KEM-768 public key as realm publishes it: hex (0x optional) of the raw 1184 bytes. */
+export function parseKemPublicKey(hex: string, name: string): Uint8Array {
+  const str = hex.replace(/^0x/i, '');
+  if (!/^[0-9a-fA-F]*$/.test(str) || str.length !== MLKEM768_PUBLIC_KEY_BYTES * 2) {
+    throw new Error(`${name} must be hex of exactly ${MLKEM768_PUBLIC_KEY_BYTES} bytes`);
+  }
+  return Buffer.from(str, 'hex');
+}
 
-export async function wrapKey(key: Buffer, recipient: KeyObject, context: string): Promise<KeyWrap> {
+const spkiOf = (key: KeyObject) => key.export({ format: 'der', type: 'spki' });
+
+/** Classical: HKDF(ss_ecdh). Hybrid: HKDF(ss_kem ‖ ss_ecdh ‖ E ‖ R) with its own label. */
+const kekFrom = async (ecdh: Buffer, hybrid?: { kem: Uint8Array; epk: Buffer; recipient: Buffer }) =>
+  Buffer.from(
+    hybrid
+      ? await hkdf({
+          seed: Buffer.concat([hybrid.kem, ecdh, hybrid.epk, hybrid.recipient]),
+          info: HYBRID_INFO,
+          length: 32,
+        })
+      : await hkdf({ seed: ecdh, info: KEY_WRAP_VERSION, length: 32 }),
+  );
+
+export async function wrapKey(
+  key: Buffer,
+  recipient: KeyObject,
+  context: string,
+  recipientKem?: Uint8Array,
+): Promise<KeyWrap> {
   const ephemeral =
     recipient.asymmetricKeyType === 'x25519'
       ? generateKeyPairSync('x25519')
       : generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const kek = await kekFrom(diffieHellman({ privateKey: ephemeral.privateKey, publicKey: recipient }));
-  const epk = ephemeral.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
+  const ecdh = diffieHellman({ privateKey: ephemeral.privateKey, publicKey: recipient });
+  const kem = recipientKem ? ml_kem768.encapsulate(recipientKem) : undefined;
+  const kek = await kekFrom(
+    ecdh,
+    kem && { kem: kem.sharedSecret, epk: spkiOf(ephemeral.publicKey), recipient: spkiOf(recipient) },
+  );
+  const epk = spkiOf(ephemeral.publicKey).toString('base64url');
   try {
     const iv = randomBytes(12);
     const cipher = createCipheriv(CIPHER, kek, iv).setAAD(aad(context, epk));
@@ -80,15 +120,21 @@ export async function wrapKey(key: Buffer, recipient: KeyObject, context: string
       iv: iv.toString('base64url'),
       tag: cipher.getAuthTag().toString('base64url'),
       ct: ct.toString('base64url'),
+      ...(kem ? { kem: Buffer.from(kem.cipherText).toString('base64url') } : {}),
     };
   } finally {
     kek.fill(0);
+    kem?.sharedSecret.fill(0);
   }
 }
 
-/** Opens a wrap given the ECDH shared secret of the recipient key and the wrap's ephemeral key (SPKI DER). */
+/**
+ * Opens a classical wrap given the ECDH shared secret of the recipient key and
+ * the wrap's ephemeral key (SPKI DER), e.g. computed in an HSM or KMS.
+ */
 export async function unwrapKeyWithSharedSecret(wrap: KeyWrap, sharedSecret: Buffer, context: string): Promise<Buffer> {
   if (wrap.v !== KEY_WRAP_VERSION) throw new Error('Unsupported key wrap version');
+  if (wrap.kem) throw new Error('A hybrid wrap needs the recipient ML-KEM key (unwrapKey)');
   const kek = await kekFrom(sharedSecret);
   try {
     return open(wrap, kek, context, wrap.epk);
@@ -97,9 +143,30 @@ export async function unwrapKeyWithSharedSecret(wrap: KeyWrap, sharedSecret: Buf
   }
 }
 
-export async function unwrapKey(wrap: KeyWrap, privateKey: KeyObject, context: string): Promise<Buffer> {
+/** `kemSecretKey` (ML-KEM-768, 2400 bytes) is required for a hybrid wrap. */
+export async function unwrapKey(
+  wrap: KeyWrap,
+  privateKey: KeyObject,
+  context: string,
+  kemSecretKey?: Uint8Array,
+): Promise<Buffer> {
   const epk = createPublicKey({ key: Buffer.from(wrap.epk, 'base64url'), format: 'der', type: 'spki' });
-  return unwrapKeyWithSharedSecret(wrap, diffieHellman({ privateKey, publicKey: epk }), context);
+  const ecdh = diffieHellman({ privateKey, publicKey: epk });
+  if (!wrap.kem) return unwrapKeyWithSharedSecret(wrap, ecdh, context);
+  if (!kemSecretKey) throw new Error('This wrap is hybrid: the recipient ML-KEM key is required');
+  if (wrap.v !== KEY_WRAP_VERSION) throw new Error('Unsupported key wrap version');
+  const kemSecret = ml_kem768.decapsulate(Buffer.from(wrap.kem, 'base64url'), kemSecretKey);
+  const kek = await kekFrom(ecdh, {
+    kem: kemSecret,
+    epk: Buffer.from(wrap.epk, 'base64url'),
+    recipient: spkiOf(createPublicKey(privateKey)),
+  });
+  try {
+    return open(wrap, kek, context, wrap.epk);
+  } finally {
+    kek.fill(0);
+    kemSecret.fill(0);
+  }
 }
 
 /**
@@ -149,6 +216,7 @@ export async function sealWithShares(
   shareHolders: [KeyObject, KeyObject],
   context: string,
   wholeKeyHolder?: KeyObject,
+  wholeKeyHolderKem?: Uint8Array,
 ): Promise<SplitSealed> {
   const dek = randomBytes(32);
   const [a, b] = splitKey(dek);
@@ -156,7 +224,7 @@ export async function sealWithShares(
     return {
       record: seal(plaintext, dek, context),
       shares: [await wrapKey(a, shareHolders[0], context), await wrapKey(b, shareHolders[1], context)],
-      ...(wholeKeyHolder ? { wholeKey: await wrapKey(dek, wholeKeyHolder, context) } : {}),
+      ...(wholeKeyHolder ? { wholeKey: await wrapKey(dek, wholeKeyHolder, context, wholeKeyHolderKem) } : {}),
     };
   } finally {
     for (const secret of [dek, a, b]) secret.fill(0);

@@ -1,7 +1,10 @@
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { diffieHellman, generateKeyPairSync, KeyObject, randomBytes } from 'node:crypto';
 
 import {
   joinKey,
+  parseKemPublicKey,
+  unwrapKeyWithSharedSecret,
   open,
   parseRecipientKey,
   rewrapShare,
@@ -93,6 +96,49 @@ describe('key-wrap', () => {
 
     expect((await unwrapKey(forAuditor, auditor.privateKey, 'row-1')).equals(share)).toBe(true);
     await expect(rewrapShare(wrap, hsm, auditor.publicKey, 'row-2')).rejects.toThrow();
+  });
+
+  describe('hybrid post-quantum wraps', () => {
+    const recipient = x25519();
+    const kem = ml_kem768.keygen();
+
+    it('opens only with both the ECDH key and the ML-KEM secret key', async () => {
+      const key = randomBytes(32);
+      const wrap = await wrapKey(key, recipient.publicKey, 'row-1', kem.publicKey);
+
+      expect(wrap.kem).toBeDefined();
+      expect((await unwrapKey(wrap, recipient.privateKey, 'row-1', kem.secretKey)).equals(key)).toBe(true);
+      await expect(unwrapKey(wrap, recipient.privateKey, 'row-1')).rejects.toThrow('ML-KEM key is required');
+      await expect(unwrapKey(wrap, recipient.privateKey, 'row-1', ml_kem768.keygen().secretKey)).rejects.toThrow();
+      await expect(unwrapKey(wrap, x25519().privateKey, 'row-1', kem.secretKey)).rejects.toThrow();
+      await expect(unwrapKey(wrap, recipient.privateKey, 'row-2', kem.secretKey)).rejects.toThrow();
+    });
+
+    it('is not opened by a shared secret alone (the KMS path is classical only)', async () => {
+      const wrap = await wrapKey(randomBytes(32), recipient.publicKey, 'row-1', kem.publicKey);
+      await expect(unwrapKeyWithSharedSecret(wrap, randomBytes(32), 'row-1')).rejects.toThrow('hybrid');
+    });
+
+    it('wraps the whole key hybrid in sealWithShares when the holder has an ML-KEM key', async () => {
+      const data = Buffer.from('record');
+      const sealed = await sealWithShares(
+        data,
+        [p256().publicKey, x25519().publicKey],
+        'row-1',
+        recipient.publicKey,
+        kem.publicKey,
+      );
+
+      const whole = await unwrapKey(sealed.wholeKey!, recipient.privateKey, 'row-1', kem.secretKey);
+      expect(open(sealed.record, whole, 'row-1').equals(data)).toBe(true);
+      expect(sealed.shares.every((share) => share.kem === undefined)).toBe(true);
+    });
+
+    it('parses the key as realm publishes it', () => {
+      const hex = `0x${Buffer.from(kem.publicKey).toString('hex')}`;
+      expect(Buffer.from(parseKemPublicKey(hex, 'K')).equals(Buffer.from(kem.publicKey))).toBe(true);
+      expect(() => parseKemPublicKey('0xabcd', 'K')).toThrow('K must be hex of exactly 1184 bytes');
+    });
   });
 
   it('rejects keys on other curves', () => {
