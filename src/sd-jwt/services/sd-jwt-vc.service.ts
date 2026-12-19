@@ -8,6 +8,7 @@ import { base64url, CompactJWSHeaderParameters, FlattenedSign, importPKCS8 } fro
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import { DidService } from '../../services/did.service';
+import { SdJwtRetentionService } from './sd-jwt-retention.service';
 import { TokenStatusListService } from './token-status-list.service';
 
 import { SdJwtVc } from '../entities/sd-jwt-vc.entity';
@@ -27,6 +28,7 @@ export class SdJwtVcService implements OnModuleInit {
     private readonly entityManager: EntityManager,
     private readonly didService: DidService,
     private readonly tokenStatusListService: TokenStatusListService,
+    private readonly retentionService: SdJwtRetentionService,
   ) {}
 
   async onModuleInit() {
@@ -88,11 +90,12 @@ export class SdJwtVcService implements OnModuleInit {
         },
       };
     }
-    sdJwtVc.jwt = await this.sdJwtVcInstance.issue(payload, disclosureFrame, { header });
+    const jwt = await this.sdJwtVcInstance.issue(payload, disclosureFrame, { header });
+    this.retentionService.apply(sdJwtVc, jwt);
 
     await em.persist(sdJwtVc).flush();
 
-    return sdJwtVc.jwt;
+    return jwt;
   }
 
   private async sign(data: string, privateKey: CryptoKey): Promise<string> {
