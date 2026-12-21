@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { CredentialIssuance } from './entities/credential-issuance.entity';
 
 import { V2AuthService } from '../air-api/service/v2-auth.service';
-import { encryptText, isHybridEnvelopeEnabled, resolveKemPublicKey } from '../common/utils/encryption';
+import { encryptText, resolveKemPublicKey } from '../common/utils/encryption';
 import { hexStrToBuffer } from '../common/utils/string';
 import { DStorageAPIService } from '../dstorage/services/dstorage-api.service';
 import { SdJwtVcService } from '../sd-jwt/services/sd-jwt-vc.service';
@@ -25,6 +25,8 @@ export class IssuerService {
   private readonly schemaIdMap: {
     [ProofType.SD_JWT_VC]: { [schemaId: string]: SdJwtVCBaseSchema<any> };
   };
+  /** Envelope v2 switch: on only when HYBRID_ENVELOPE_V2_ENABLED is exactly `true`. */
+  private readonly hybridEnvelopeV2Enabled: boolean;
 
   constructor(
     private readonly entityManager: EntityManager,
@@ -34,6 +36,8 @@ export class IssuerService {
     private readonly sdJwtVcService: SdJwtVcService,
     private readonly configService: ConfigService,
   ) {
+    this.hybridEnvelopeV2Enabled = this.configService.get<string>('HYBRID_ENVELOPE_V2_ENABLED') === 'true';
+
     this.schemas = {
       [ProofType.SD_JWT_VC]: SdJwtVCSchemas,
     };
@@ -147,7 +151,7 @@ export class IssuerService {
       encryptionKey: identity.publicKey,
       signingKey: identity.signingKey ?? undefined,
       // Envelope v2: used only while HYBRID_ENVELOPE_V2_ENABLED is on.
-      kemEncryptionKey: identity.kemPublicKey || undefined,
+      kemEncryptionKey: identity.kemPublicKey ?? undefined,
     };
   }
 
@@ -167,10 +171,7 @@ export class IssuerService {
     const payload = JSON.stringify(credential);
     const encryptedData = await encryptText(payload, hexStrToBuffer(target.encryptionKey), {
       encoding: 'base64',
-      kemPublicKey: resolveKemPublicKey(
-        isHybridEnvelopeEnabled(this.configService.get<string>('HYBRID_ENVELOPE_V2_ENABLED')),
-        target.kemEncryptionKey,
-      ),
+      kemPublicKey: this.hybridEnvelopeV2Enabled ? resolveKemPublicKey(target.kemEncryptionKey) : undefined,
     });
 
     await em.persist(credentialIssuance).flush();

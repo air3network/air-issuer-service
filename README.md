@@ -194,11 +194,14 @@ Request:
   "userId": "<partner primary id>",
   "schemaId": "<required>",
   "signingKey": { "jwk": { "kty": "EC", "crv": "P-256", "x": "...", "y": "..." } },
+  "kemEncryptionKey": "0x...",
   "proofType": "SD_JWT_VC"
 }
 ```
 
 `encryptionKey` is accepted as an alias of `pubKey`. `signingKey.jwk`, when present, becomes the credential's `cnf` (holder key binding).
+
+`kemEncryptionKey` is optional: the holder's ML-KEM-768 public key as hex of exactly 1184 bytes (`0x` prefix optional), or `null`. With `HYBRID_ENVELOPE_V2_ENABLED=true` and a key, the credential is encrypted with the hybrid envelope v2 and dstorage also receives `kemCiphertext`; a malformed key fails the request.
 
 ### Public
 
@@ -262,7 +265,7 @@ Default port: `PORT` or `3000`.
 
 ## Admin direct issuance
 
-Issue without the interactive claim UI and without a registered schema class. The holder is resolved from `userId` via AIR `initialize-user` (so `userId` must be the email AIR knows the user by), then the credential is issued, encrypted to the holder's key, and uploaded to dstorage exactly as in the claim flow.
+Issue without the interactive claim UI and without a registered schema class. The holder is resolved from `userId` via AIR `initialize-user` (so `userId` must be the email AIR knows the user by), then the credential is issued, encrypted to the holder's key (envelope v2 when `initialize-user` returns `kemPublicKey` and `HYBRID_ENVELOPE_V2_ENABLED=true`), and uploaded to dstorage exactly as in the claim flow.
 
 ```bash
 curl -X POST "$ISSUER_ORIGIN/admin/issue-vc" \

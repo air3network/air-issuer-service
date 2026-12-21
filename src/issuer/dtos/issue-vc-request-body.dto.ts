@@ -13,6 +13,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+import { KEM_PUBLIC_KEY_HEX_MESSAGE, KEM_PUBLIC_KEY_HEX_PATTERN } from '../../common/utils/encryption';
 import { ProofType } from '../enums/proof-type.enum';
 import { JsonWebKeyDto } from './json-web-key.dto';
 
@@ -46,7 +47,7 @@ export class IssueVcRequestBodyDto {
    */
   @IsOptional()
   @IsString()
-  @Matches(/^(0x)?[0-9a-fA-F]{2368}$/, { message: 'kemEncryptionKey must be hex of exactly 1184 bytes' })
+  @Matches(KEM_PUBLIC_KEY_HEX_PATTERN, { message: KEM_PUBLIC_KEY_HEX_MESSAGE })
   kemEncryptionKey?: string | null;
 
   @ValidateNested()

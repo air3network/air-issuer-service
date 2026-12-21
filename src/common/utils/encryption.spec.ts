@@ -13,7 +13,7 @@ import { join } from 'path';
 import {
   decryptText,
   encryptText,
-  isHybridEnvelopeEnabled,
+  encryptTextWithRandomness,
   parseKemPublicKey,
   resolveKemPublicKey,
 } from './encryption';
@@ -79,15 +79,16 @@ function decryptV2(
 describe('encryptText', () => {
   describe('hybrid v2 envelope', () => {
     it('reproduces the cross-repo test vector byte for byte', async () => {
-      const out = await encryptText(vector.inputs.plaintext, holderSpki, {
-        encoding: 'base64',
-        kemPublicKey: holderKemPublic,
-        random: {
+      const out = await encryptTextWithRandomness(
+        vector.inputs.plaintext,
+        holderSpki,
+        { encoding: 'base64', kemPublicKey: holderKemPublic },
+        {
           ephemeralPrivateKey: hex(vector.inputs.issuerEphemeralX25519PrivateHex),
           kemMessage: hex(vector.inputs.mlKemEncapsRandomness32Hex),
           iv: hex(vector.inputs.ivHex),
         },
-      });
+      );
 
       expect(out.encryptedData).toBe(vector.envelope.data);
       expect(out.iv).toBe(vector.envelope.iv);
@@ -160,13 +161,12 @@ describe('encryptText', () => {
     });
 
     it('with fixed randomness derives K = HKDF(ss_x, "", data-enc-aes-256-gcm)', async () => {
-      const out = await encryptText(vector.inputs.plaintext, holderSpki, {
-        encoding: 'base64',
-        random: {
-          ephemeralPrivateKey: hex(vector.inputs.issuerEphemeralX25519PrivateHex),
-          iv: hex(vector.inputs.ivHex),
-        },
-      });
+      const out = await encryptTextWithRandomness(
+        vector.inputs.plaintext,
+        holderSpki,
+        { encoding: 'base64' },
+        { ephemeralPrivateKey: hex(vector.inputs.issuerEphemeralX25519PrivateHex), iv: hex(vector.inputs.ivHex) },
+      );
       const key = Buffer.from(
         hkdfSync('sha256', hex(vector.derived.ssX25519Hex), Buffer.alloc(0), Buffer.from('data-enc-aes-256-gcm'), 32),
       );
@@ -185,27 +185,23 @@ describe('parseKemPublicKey', () => {
     expect(parseKemPublicKey(`0x${h}`)).toHaveLength(1184);
     expect(parseKemPublicKey(h)).toHaveLength(1184);
   });
-  it.each(['', '0x', 'zz', 'ab'.repeat(1183), 'ab'.repeat(1185), `${'ab'.repeat(1183)}a`])('rejects %p', (v) => {
-    expect(() => parseKemPublicKey(v)).toThrow();
-  });
+  it.each(['', '0x', 'zz', 'ab'.repeat(1183), 'ab'.repeat(1185), `${'ab'.repeat(1183)}a`, `0X${'ab'.repeat(1184)}`])(
+    'rejects %p',
+    (v) => {
+      expect(() => parseKemPublicKey(v)).toThrow();
+    },
+  );
 });
 
-describe('hybrid envelope switch', () => {
-  it('is off unless exactly "true"', () => {
-    expect(isHybridEnvelopeEnabled(undefined)).toBe(false);
-    expect(isHybridEnvelopeEnabled('')).toBe(false);
-    expect(isHybridEnvelopeEnabled('false')).toBe(false);
-    expect(isHybridEnvelopeEnabled('1')).toBe(false);
-    expect(isHybridEnvelopeEnabled('true')).toBe(true);
-    expect(isHybridEnvelopeEnabled(' TRUE ')).toBe(true);
+describe('resolveKemPublicKey', () => {
+  it('yields v1 for a missing key and the validated key otherwise', () => {
+    const h = `0x${'ab'.repeat(1184)}`;
+    expect(resolveKemPublicKey(undefined)).toBeUndefined();
+    expect(resolveKemPublicKey(null)).toBeUndefined();
+    expect(resolveKemPublicKey(h)).toHaveLength(1184);
   });
 
-  it('resolveKemPublicKey yields v1 when off or key absent, validated key when on', () => {
-    const h = `0x${'ab'.repeat(1184)}`;
-    expect(resolveKemPublicKey(false, h)).toBeUndefined();
-    expect(resolveKemPublicKey(true, undefined)).toBeUndefined();
-    expect(resolveKemPublicKey(true, null)).toBeUndefined();
-    expect(resolveKemPublicKey(true, h)).toHaveLength(1184);
-    expect(() => resolveKemPublicKey(true, '0x1234')).toThrow();
+  it.each(['', '0x1234'])('throws on malformed %p rather than downgrading', (v) => {
+    expect(() => resolveKemPublicKey(v)).toThrow();
   });
 });

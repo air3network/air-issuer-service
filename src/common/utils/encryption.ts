@@ -105,10 +105,7 @@ export type EncryptionPackage = {
   kemCiphertext?: string;
 };
 
-/**
- * Randomness overrides. Test-only: production callers must not pass these, so every value is
- * freshly random (CSPRNG) by default.
- */
+/** Fixed randomness for {@link encryptTextWithRandomness} (test vectors). Unset values are CSPRNG-random. */
 export type EncryptionRandomness = {
   /** 32-byte raw X25519 ephemeral private key. */
   ephemeralPrivateKey?: Buffer;
@@ -122,36 +119,28 @@ export type EncryptTextOptions = {
   encoding?: 'hex' | 'base64';
   /** Holder's raw 1184-byte ML-KEM-768 public key. When present the envelope is hybrid (v2). */
   kemPublicKey?: Uint8Array;
-  /** Test-only, see {@link EncryptionRandomness}. */
-  random?: EncryptionRandomness;
 };
+
+/** Hex of the raw ML-KEM-768 public key, optionally `0x`-prefixed (lowercase `0x`, as realm sends it). */
+export const KEM_PUBLIC_KEY_HEX_PATTERN = new RegExp(`^(0x)?[0-9a-fA-F]{${MLKEM768_PUBLIC_KEY_BYTES * 2}}$`);
+export const KEM_PUBLIC_KEY_HEX_MESSAGE = `kemEncryptionKey must be hex of exactly ${MLKEM768_PUBLIC_KEY_BYTES} bytes`;
 
 /**
  * Parses the holder's `kemEncryptionKey` (0x-prefixed or bare hex of the raw 1184-byte ML-KEM-768
  * public key). Throws if it is not valid hex or not exactly 1184 bytes.
  */
 export function parseKemPublicKey(hex: string): Buffer {
-  const str = hex.replace(/^0x/i, '');
-  if (!/^(?:[0-9a-fA-F]{2})+$/.test(str) || str.length !== MLKEM768_PUBLIC_KEY_BYTES * 2) {
-    throw new Error(`kemEncryptionKey must be hex of exactly ${MLKEM768_PUBLIC_KEY_BYTES} bytes`);
-  }
-  return Buffer.from(str, 'hex');
-}
-
-/** Env switch: hybrid (v2) envelopes are emitted only when HYBRID_ENVELOPE_V2_ENABLED is exactly "true". Default off. */
-export function isHybridEnvelopeEnabled(flag: string | undefined): boolean {
-  return flag?.trim().toLowerCase() === 'true';
+  if (!KEM_PUBLIC_KEY_HEX_PATTERN.test(hex)) throw new Error(KEM_PUBLIC_KEY_HEX_MESSAGE);
+  return Buffer.from(hex.replace(/^0x/, ''), 'hex');
 }
 
 /**
- * Resolves the `kemPublicKey` option for {@link encryptText}: undefined (v1 envelope) when the switch is off
- * or the holder has no ML-KEM key; otherwise the validated raw key (throws on a malformed key rather than
- * silently downgrading to v1).
+ * The `kemPublicKey` option for {@link encryptText}: undefined (v1 envelope) when the holder has no ML-KEM
+ * key (`null` / `undefined`), otherwise the validated raw key. Any other value, `''` included, throws rather
+ * than silently downgrading to v1.
  */
-export function resolveKemPublicKey(enabled: boolean, kemEncryptionKey: string | null | undefined) {
-  if (!enabled || kemEncryptionKey === undefined || kemEncryptionKey === null || kemEncryptionKey === '') {
-    return undefined;
-  }
+export function resolveKemPublicKey(kemEncryptionKey: string | null | undefined): Buffer | undefined {
+  if (kemEncryptionKey === undefined || kemEncryptionKey === null) return undefined;
   return parseKemPublicKey(kemEncryptionKey);
 }
 
@@ -162,66 +151,69 @@ function rawX25519(spki: Buffer): Buffer {
   return spki.subarray(12);
 }
 
-export async function encryptText(
+export function encryptText(
   text: string,
   masterPublicKeyRaw: Buffer<ArrayBuffer>,
   opts?: EncryptTextOptions,
 ): Promise<EncryptionPackage> {
-  const encoding = opts?.encoding ?? 'hex';
+  return encryptTextWithRandomness(text, masterPublicKeyRaw, opts ?? {}, {});
+}
+
+/** {@link encryptText} with fixed randomness. Test vectors only: production code calls `encryptText`. */
+export async function encryptTextWithRandomness(
+  text: string,
+  masterPublicKeyRaw: Buffer<ArrayBuffer>,
+  opts: EncryptTextOptions,
+  random: EncryptionRandomness,
+): Promise<EncryptionPackage> {
+  const encoding = opts.encoding ?? 'hex';
   const masterPublicKey = createPublicKey({
     key: masterPublicKeyRaw,
     format: 'der',
     type: 'spki',
   });
 
-  const ephPrivate = opts?.random?.ephemeralPrivateKey
+  const ephemeralPrivateKey = random.ephemeralPrivateKey
     ? createPrivateKey({
-        key: Buffer.concat([X25519_PKCS8_PREFIX, opts.random.ephemeralPrivateKey]),
+        key: Buffer.concat([X25519_PKCS8_PREFIX, random.ephemeralPrivateKey]),
         format: 'der',
         type: 'pkcs8',
       })
     : generateKeyPairSync('x25519').privateKey;
-  const ephPublicDer = createPublicKey(ephPrivate).export({ format: 'der', type: 'spki' });
-  const sharedSecret = diffieHellman({
-    privateKey: ephPrivate,
-    publicKey: masterPublicKey,
-  });
+  const ephemeralPublicDer = createPublicKey(ephemeralPrivateKey).export({ format: 'der', type: 'spki' });
+  const sharedSecret = Buffer.from(
+    diffieHellman({
+      privateKey: ephemeralPrivateKey,
+      publicKey: masterPublicKey,
+    }),
+  );
 
-  let symmetricKey: Buffer;
+  let info = HKDF_INFO;
+  let seed = sharedSecret;
   let kemCiphertext: Uint8Array | undefined;
-  if (opts?.kemPublicKey) {
+  if (opts.kemPublicKey) {
     if (opts.kemPublicKey.length !== MLKEM768_PUBLIC_KEY_BYTES) {
       throw new Error(`ML-KEM-768 public key must be ${MLKEM768_PUBLIC_KEY_BYTES} bytes`);
     }
-    const kem = ml_kem768.encapsulate(opts.kemPublicKey, opts.random?.kemMessage);
+    const kem = ml_kem768.encapsulate(opts.kemPublicKey, random.kemMessage);
     kemCiphertext = kem.cipherText;
-    symmetricKey = await hkdf({
-      digest: DIGEST,
-      info: HKDF_INFO_V2,
-      seed: Buffer.concat([
-        kem.sharedSecret,
-        Buffer.from(sharedSecret),
-        rawX25519(Buffer.from(ephPublicDer)),
-        rawX25519(Buffer.from(masterPublicKeyRaw)),
-      ]),
-      length: 32,
-    }).then((e) => Buffer.from(e));
-  } else {
-    symmetricKey = await hkdf({
-      digest: DIGEST,
-      info: HKDF_INFO,
-      seed: Buffer.from(sharedSecret),
-      length: 32,
-    }).then((e) => Buffer.from(e));
+    info = HKDF_INFO_V2;
+    seed = Buffer.concat([
+      kem.sharedSecret,
+      sharedSecret,
+      rawX25519(Buffer.from(ephemeralPublicDer)),
+      rawX25519(Buffer.from(masterPublicKeyRaw)),
+    ]);
   }
+  const symmetricKey = await hkdf({ digest: DIGEST, info, seed, length: 32 }).then((e) => Buffer.from(e));
 
-  const iv = opts?.random?.iv ?? randomBytes(12);
+  const iv = random.iv ?? randomBytes(12);
   const cipher = createCipheriv(CIPHER, symmetricKey, iv);
   let encryptedData = cipher.update(text, 'utf8', encoding);
   encryptedData += cipher.final(encoding);
 
   const authTag = cipher.getAuthTag().toString(encoding);
-  const dataEncPublicKey = ephPublicDer.toString(encoding);
+  const dataEncPublicKey = ephemeralPublicDer.toString(encoding);
 
   return {
     encryptedData,
