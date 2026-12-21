@@ -127,6 +127,7 @@ export class IssuerService {
       await this.storeCredential(em, issued, {
         holderDID: holder.holderDID,
         encryptionKey: holder.encryptionKey,
+        kemEncryptionKey: holder.kemEncryptionKey,
         schemaId: params.schemaId,
         proofType: ProofType.SD_JWT_VC,
       });
@@ -145,6 +146,8 @@ export class IssuerService {
       holderDID: identity.did,
       encryptionKey: identity.publicKey,
       signingKey: identity.signingKey ?? undefined,
+      // Envelope v2: used only while HYBRID_ENVELOPE_V2_ENABLED is on.
+      kemEncryptionKey: identity.kemPublicKey || undefined,
     };
   }
 
