@@ -1,10 +1,11 @@
 import { EntityManager, FilterQuery, FindOptions, raw } from '@mikro-orm/postgresql';
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { CredentialIssuance } from './entities/credential-issuance.entity';
 
 import { V2AuthService } from '../air-api/service/v2-auth.service';
-import { encryptText } from '../common/utils/encryption';
+import { encryptText, resolveKemPublicKey } from '../common/utils/encryption';
 import { hexStrToBuffer } from '../common/utils/string';
 import { DStorageAPIService } from '../dstorage/services/dstorage-api.service';
 import { SdJwtVcService } from '../sd-jwt/services/sd-jwt-vc.service';
@@ -24,6 +25,8 @@ export class IssuerService {
   private readonly schemaIdMap: {
     [ProofType.SD_JWT_VC]: { [schemaId: string]: SdJwtVCBaseSchema<any> };
   };
+  /** Envelope v2 switch: on only when HYBRID_ENVELOPE_V2_ENABLED is exactly `true`. */
+  private readonly hybridEnvelopeV2Enabled: boolean;
 
   constructor(
     private readonly entityManager: EntityManager,
@@ -31,7 +34,10 @@ export class IssuerService {
     private readonly partnerJwtService: PartnerJwtService,
     private readonly v2AuthService: V2AuthService,
     private readonly sdJwtVcService: SdJwtVcService,
+    private readonly configService: ConfigService,
   ) {
+    this.hybridEnvelopeV2Enabled = this.configService.get<string>('HYBRID_ENVELOPE_V2_ENABLED') === 'true';
+
     this.schemas = {
       [ProofType.SD_JWT_VC]: SdJwtVCSchemas,
     };
@@ -82,6 +88,8 @@ export class IssuerService {
       userId: string;
       holderDID: string;
       encryptionKey: string;
+      /** Holder's raw ML-KEM-768 public key (hex). Hybrid v2 envelope is used only when present and the switch is on. */
+      kemEncryptionKey?: string;
       signingKey?: { jwk: JsonWebKey };
     },
     proofType?: ProofType,
@@ -94,6 +102,7 @@ export class IssuerService {
       await this.storeCredential(em, issued, {
         holderDID: holder.holderDID,
         encryptionKey: holder.encryptionKey,
+        kemEncryptionKey: holder.kemEncryptionKey,
         schemaId,
         proofType,
       });
@@ -122,6 +131,7 @@ export class IssuerService {
       await this.storeCredential(em, issued, {
         holderDID: holder.holderDID,
         encryptionKey: holder.encryptionKey,
+        kemEncryptionKey: holder.kemEncryptionKey,
         schemaId: params.schemaId,
         proofType: ProofType.SD_JWT_VC,
       });
@@ -140,18 +150,29 @@ export class IssuerService {
       holderDID: identity.did,
       encryptionKey: identity.publicKey,
       signingKey: identity.signingKey ?? undefined,
+      // Envelope v2: used only while HYBRID_ENVELOPE_V2_ENABLED is on.
+      kemEncryptionKey: identity.kemPublicKey ?? undefined,
     };
   }
 
   private async storeCredential(
     em: EntityManager,
     issued: { id: string; credentialIssuance: CredentialIssuance; credential: string | object },
-    target: { holderDID: string; encryptionKey: string; schemaId: string; proofType: ProofType },
+    target: {
+      holderDID: string;
+      encryptionKey: string;
+      kemEncryptionKey?: string;
+      schemaId: string;
+      proofType: ProofType;
+    },
   ) {
     const { credential, credentialIssuance, id: credentialId } = issued;
 
     const payload = JSON.stringify(credential);
-    const encryptedData = await encryptText(payload, hexStrToBuffer(target.encryptionKey), { encoding: 'base64' });
+    const encryptedData = await encryptText(payload, hexStrToBuffer(target.encryptionKey), {
+      encoding: 'base64',
+      kemPublicKey: this.hybridEnvelopeV2Enabled ? resolveKemPublicKey(target.kemEncryptionKey) : undefined,
+    });
 
     await em.persist(credentialIssuance).flush();
 
@@ -166,6 +187,7 @@ export class IssuerService {
         iv: encryptedData.iv,
         authTag: encryptedData.authTag,
         encryptedKey: encryptedData.dataEncPublicKey,
+        ...(encryptedData.kemCiphertext ? { kemCiphertext: encryptedData.kemCiphertext } : {}),
         externalId: credentialId,
       },
       { 'x-partner-auth': partnerJwt },

@@ -13,6 +13,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+import { KEM_PUBLIC_KEY_HEX_MESSAGE, KEM_PUBLIC_KEY_HEX_PATTERN } from '../../common/utils/encryption';
 import { ProofType } from '../enums/proof-type.enum';
 import { JsonWebKeyDto } from './json-web-key.dto';
 
@@ -39,6 +40,15 @@ export class IssueVcRequestBodyDto {
   @IsHexadecimal()
   @ValidateIf((o) => o.pubKey === undefined)
   encryptionKey?: string;
+
+  /**
+   * Holder's raw ML-KEM-768 public key (1184 bytes) as hex (0x prefix optional). When present (and
+   * HYBRID_ENVELOPE_V2_ENABLED=true) the credential is encrypted with the hybrid v2 envelope.
+   */
+  @IsOptional()
+  @IsString()
+  @Matches(KEM_PUBLIC_KEY_HEX_PATTERN, { message: KEM_PUBLIC_KEY_HEX_MESSAGE })
+  kemEncryptionKey?: string | null;
 
   @ValidateNested()
   @IsDefined()
