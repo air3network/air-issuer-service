@@ -14,9 +14,11 @@ import { WellKnownController } from './well-known.controller';
 
 import { DidService } from './services/did.service';
 
+import { validateEnv } from './common/env-validation';
+
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     MikroOrmModule.forRoot(mikroOrmConfig),
 
     AirApiModule,
